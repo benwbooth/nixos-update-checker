@@ -169,6 +169,51 @@ pub fn apply(path: &Path, ids: &[String], mut log: impl FnMut(&str)) -> Result<V
     Ok(done)
 }
 
+/// Adds an AppImage at its newest release (or, for a manual source, at
+/// `manual_url`), downloading it into the Nix store to hash it, and saves the
+/// manifest. `log` gets progress lines. Blocking (network and download).
+pub fn add_appimage(
+    path: &Path,
+    id: &str,
+    name: &str,
+    source: Source,
+    manual_url: Option<String>,
+    homepage: Option<String>,
+    mut log: impl FnMut(&str),
+) -> Result<AppImage> {
+    if Manifest::load(path)?.appimages.contains_key(id) {
+        return Err(Error(format!("{id} is already in the manifest")));
+    }
+    let release = match (&source, manual_url) {
+        (Source::Manual, Some(url)) => {
+            let (_, version) = appimage::name_and_version_from_file(url.rsplit('/').next().unwrap_or(&url));
+            Release { version: version.unwrap_or_else(|| "0".into()), url, hash: None }
+        }
+        _ => source::latest(&source)?.ok_or_else(|| Error("no release to pin".into()))?,
+    };
+    log(&format!("{name} {}: downloading {}…", release.version, release.url));
+    let store_name = store_name(id, &release.version);
+    let hash = match &release.hash {
+        Some(h) => source::prefetch(&release.url, &store_name, Some(h)).map(|_| h.clone())?,
+        None => source::prefetch(&release.url, &store_name, None)?,
+    };
+    let app = AppImage {
+        name: name.to_string(),
+        version: release.version.clone(),
+        url: release.url,
+        hash,
+        source,
+        extra_pkgs: Vec::new(),
+        homepage,
+    };
+    // Loaded again: the download can take minutes, and the file may have
+    // changed meanwhile.
+    let mut m = Manifest::load(path)?;
+    m.appimages.insert(id.to_string(), app.clone());
+    m.save(path)?;
+    Ok(app)
+}
+
 /// The store name a manifest AppImage is fetched under; nix/apps.nix uses the
 /// same, so a file fetched here is the one the rebuild wants.
 pub fn store_name(id: &str, version: &str) -> String {

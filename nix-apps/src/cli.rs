@@ -4,8 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::appimage;
-use crate::manifest::{id_from_name, AppImage, Manifest, Source};
-use crate::source;
+use crate::manifest::{id_from_name, Manifest, Source};
 use crate::{Error, Result};
 
 const USAGE: &str = "\
@@ -188,37 +187,8 @@ fn check(path: &Path, mut a: Args) -> Result<()> {
 
 /// Pins the newest release of `source` as `id`.
 fn pin(path: &Path, id: &str, name: &str, source: Source, manual_url: Option<String>) -> Result<()> {
-    let mut m = Manifest::load(path)?;
-    if m.appimages.contains_key(id) {
-        return Err(Error(format!("{id} is already in the manifest")));
-    }
-    let release = match (&source, manual_url) {
-        (Source::Manual, Some(url)) => {
-            let (_, version) = appimage::name_and_version_from_file(url.rsplit('/').next().unwrap_or(&url));
-            source::Release { version: version.unwrap_or_else(|| "0".into()), url, hash: None }
-        }
-        _ => source::latest(&source)?.ok_or_else(|| Error("no release to pin".into()))?,
-    };
-    println!("{name} {}: downloading {}…", release.version, release.url);
-    let store_name = crate::store_name(id, &release.version);
-    let hash = match &release.hash {
-        Some(h) => source::prefetch(&release.url, &store_name, Some(h)).map(|_| h.clone())?,
-        None => source::prefetch(&release.url, &store_name, None)?,
-    };
-    m.appimages.insert(
-        id.to_string(),
-        AppImage {
-            name: name.to_string(),
-            version: release.version.clone(),
-            url: release.url,
-            hash,
-            source,
-            extra_pkgs: Vec::new(),
-            homepage: None,
-        },
-    );
-    m.save(path)?;
-    println!("Added {id} {} to {}; rebuild to install it", release.version, path.display());
+    let app = crate::add_appimage(path, id, name, source, manual_url, None, |l| println!("{l}"))?;
+    println!("Added {id} {} to {}; rebuild to install it", app.version, path.display());
     Ok(())
 }
 

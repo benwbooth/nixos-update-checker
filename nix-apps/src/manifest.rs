@@ -175,6 +175,48 @@ impl Manifest {
     }
 }
 
+impl Manifest {
+    /// Adds a nixpkgs attribute; false when it was already there.
+    pub fn add_nixpkg(&mut self, attr: &str) -> bool {
+        if self.nixpkgs.iter().any(|a| a == attr) {
+            return false;
+        }
+        self.nixpkgs.push(attr.to_string());
+        self.nixpkgs.sort();
+        true
+    }
+
+    pub fn remove_nixpkg(&mut self, attr: &str) -> bool {
+        let n = self.nixpkgs.len();
+        self.nixpkgs.retain(|a| a != attr);
+        n != self.nixpkgs.len()
+    }
+
+    /// Adds a Flatpak app (from flathub unless `origin` names another
+    /// remote); false when it was already there.
+    pub fn add_flatpak(&mut self, app_id: &str, origin: Option<&str>) -> bool {
+        if self.flatpaks.iter().any(|f| f.app_id() == app_id) {
+            return false;
+        }
+        self.flatpaks.push(match origin {
+            Some(o) if o != "flathub" => Flatpak::Ref { app_id: app_id.to_string(), origin: Some(o.to_string()) },
+            _ => Flatpak::Id(app_id.to_string()),
+        });
+        self.flatpaks.sort_by(|a, b| a.app_id().cmp(b.app_id()));
+        true
+    }
+
+    pub fn remove_flatpak(&mut self, app_id: &str) -> bool {
+        let n = self.flatpaks.len();
+        self.flatpaks.retain(|f| f.app_id() != app_id);
+        n != self.flatpaks.len()
+    }
+
+    pub fn remove_appimage(&mut self, id: &str) -> bool {
+        self.appimages.remove(id).is_some()
+    }
+}
+
 /// A package-name id from an app name: "Steam ROM Manager" → "steam-rom-manager".
 pub fn id_from_name(name: &str) -> String {
     let mut id = String::new();
@@ -223,6 +265,19 @@ mod tests {
     #[test]
     fn missing_file_is_empty() {
         assert_eq!(Manifest::load(Path::new("/nonexistent/apps.json")).unwrap(), Manifest::default());
+    }
+
+    #[test]
+    fn edits() {
+        let mut m = Manifest::default();
+        assert!(m.add_nixpkg("hello"));
+        assert!(!m.add_nixpkg("hello"));
+        assert!(m.add_flatpak("org.b.B", None));
+        assert!(m.add_flatpak("org.a.A", Some("flathub-beta")));
+        assert_eq!(m.flatpaks[0], Flatpak::Ref { app_id: "org.a.A".into(), origin: Some("flathub-beta".into()) });
+        assert!(m.remove_flatpak("org.b.B"));
+        assert!(m.remove_nixpkg("hello"));
+        assert!(!m.remove_appimage("x"));
     }
 
     #[test]
